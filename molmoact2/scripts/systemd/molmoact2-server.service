@@ -1,0 +1,28 @@
+[Unit]
+Description=RoboArena MolmoAct2 policy server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# install.sh patches this path to point at your checkout.
+WorkingDirectory=%h/research/roboarena
+EnvironmentFile=%h/.config/molmoact2/molmoact2.env
+# `uv run` resolves the project venv automatically.
+ExecStart=/usr/bin/env uv run molmoact2/scripts/serve_molmoact2.py \
+  --host ${HOST} --port ${PORT} --dtype ${DTYPE} --repo-id ${REPO_ID}
+Restart=on-failure
+RestartSec=5s
+# Crash-loop protection: if it restarts >5 times in 5 minutes, stop trying.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+# Loading a 5B-param VLA + warmup can be slow. Give it 10 min before SIGKILL.
+TimeoutStartSec=600
+KillSignal=SIGINT
+KillMode=mixed
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

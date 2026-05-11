@@ -1,0 +1,19 @@
+[Unit]
+Description=ngrok tunnel exposing the MolmoAct2 policy server
+After=molmoact2-server.service network-online.target
+Wants=network-online.target
+Requires=molmoact2-server.service
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/molmoact2/molmoact2.env
+# Run `ngrok config add-authtoken <YOUR_TOKEN>` once before enabling this unit.
+ExecStart=/usr/bin/ngrok http ${PORT} --log=stdout --log-format=logfmt
+Restart=on-failure
+RestartSec=10s
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -10,13 +10,46 @@ dependencies = [
     "logging>=0.4.9.6",
     "msgpack>=1.1.1",
     "numpy>=2.3.0",
-    "roboarena",
     "typing-extensions>=4.14.0",
     "websockets>=15.0.1",
 ]
 
+[project.optional-dependencies]
+molmoact2 = [
+    # cu124 wheels are available for torch 2.4.0 .. 2.6.0 on py3.11.
+    # If your NVIDIA driver supports a newer CUDA runtime, switch the
+    # index below (cu126/cu128/cu130) and bump these caps.
+    "torch>=2.4.0,<2.7",
+    "torchvision>=0.19.0,<0.22",
+    "transformers>=4.45.0",
+    "pillow>=10.0.0",
+    "huggingface_hub>=0.24.0",
+    "einops>=0.7.0",
+    # MolmoAct2's bundled `video_processing_molmoact2.py` does `import requests`
+    # directly. huggingface_hub >=1.0 switched to httpx, so requests is no
+    # longer pulled in transitively -- we have to declare it explicitly.
+    "requests>=2.31.0",
+]
+
+# Pin torch / torchvision to the cu124 PyTorch wheel index so they
+# match NVIDIA drivers that only support CUDA Runtime API up to 12.4
+# (e.g. driver 550.x).
 [tool.uv.sources]
-roboarena = { workspace = true }
+torch = { index = "pytorch-cu124" }
+torchvision = { index = "pytorch-cu124" }
+
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+# Explicitly list the packages to install. Without this, setuptools' auto-
+# discovery sees two top-level packages (`roboarena` and `molmoact2`) and
+# refuses to build. `scripts/` is intentionally not a Python package -- it is
+# only run via `uv run molmoact2/scripts/...`.
+[tool.setuptools.packages.find]
+include = ["roboarena*", "molmoact2*"]
+exclude = ["molmoact2.scripts*", "scripts*"]
 
 [tool.ruff]
 line-length = 120
