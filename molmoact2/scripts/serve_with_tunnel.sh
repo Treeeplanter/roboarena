@@ -17,32 +17,35 @@
 # Environment overrides:
 #   PORT             default 8000
 #   HOST             default 0.0.0.0
-#   DTYPE            default bf16  (passed to serve_molmoact2.py)
+#   DTYPE            default fp32  (passed to serve_molmoact2.py)
 #   LOG_DIR          default $HOME/.cache/roboarena-tunnel
 #   STARTUP_TIMEOUT  seconds to wait for model load + socket bind (default 600)
-#   NGROK_URL        optional reserved domain (e.g. xxx.ngrok-free.dev). If set,
-#                    ngrok is invoked as `ngrok http --url=$NGROK_URL $PORT`,
-#                    pinning the public URL across restarts. Otherwise a fresh
-#                    ephemeral *.ngrok-free.app URL is allocated each run.
+#   NGROK_PROTO      default http. Set to "tcp" to use a raw TCP tunnel (needed
+#                    for WebSocket clients that don't support wss://).
+#   NGROK_TCP_ADDR   (TCP mode only) reserved TCP address to pin across restarts,
+#                    e.g. "2.tcp.us-cal-1.ngrok.io:16014". Requires a paid ngrok
+#                    plan. Create one at https://dashboard.ngrok.com/tcp-addresses
+#                    then export NGROK_TCP_ADDR=<host:port> to always get the
+#                    same ws:// URL -- ideal for submitting to RoboArena once.
+#   NGROK_URL        (HTTP mode only) optional reserved domain (e.g. xxx.ngrok-free.dev).
+#                    If set, ngrok is invoked as `ngrok http --url=$NGROK_URL $PORT`,
+#                    pinning the public URL across restarts.
 #
 # Prerequisites:
 #   - `ngrok` in PATH (https://ngrok.com/download)
 #   - `ngrok config add-authtoken <YOUR_TOKEN>` already run once
-#     (free account at https://dashboard.ngrok.com/get-started/your-authtoken)
-#
-# Tip: ngrok now auto-assigns each free account ONE stable
-# *.ngrok-free.dev URL. Find it under https://dashboard.ngrok.com/endpoints
-# and export `NGROK_URL=<that-host>` so this script always exposes the same
-# URL -- ideal for submitting to RoboArena once and never changing it.
+#     (paid or free account at https://dashboard.ngrok.com/get-started/your-authtoken)
 
 set -euo pipefail
 
 PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
-DTYPE="${DTYPE:-bf16}"
+DTYPE="${DTYPE:-fp32}"
 STARTUP_TIMEOUT="${STARTUP_TIMEOUT:-600}"
 LOG_DIR="${LOG_DIR:-$HOME/.cache/roboarena-tunnel}"
 NGROK_URL="${NGROK_URL:-}"
+NGROK_PROTO="${NGROK_PROTO:-tcp}"
+NGROK_TCP_ADDR="${NGROK_TCP_ADDR:-1.tcp.us-cal-1.ngrok.io:24979}"
 SERVER_LOG="$LOG_DIR/server.log"
 TUNNEL_LOG="$LOG_DIR/tunnel.log"
 NGROK_API="http://127.0.0.1:4040/api/tunnels"
@@ -156,12 +159,19 @@ else
   exit 1
 fi
 
-NGROK_ARGS=("http")
-if [[ -n "$NGROK_URL" ]]; then
+NGROK_ARGS=("$NGROK_PROTO")
+if [[ "$NGROK_PROTO" == "tcp" ]]; then
+  if [[ -n "$NGROK_TCP_ADDR" ]]; then
+    NGROK_ARGS+=("--remote-addr=$NGROK_TCP_ADDR")
+    echo "[tunnel] starting ngrok tcp --remote-addr=$NGROK_TCP_ADDR $PORT (reserved). Logs -> $TUNNEL_LOG"
+  else
+    echo "[tunnel] starting ngrok tcp $PORT (ephemeral — set NGROK_TCP_ADDR to pin). Logs -> $TUNNEL_LOG"
+  fi
+elif [[ -n "$NGROK_URL" ]]; then
   NGROK_ARGS+=("--url=$NGROK_URL")
-  echo "[tunnel] starting ngrok http --url=$NGROK_URL $PORT. Logs -> $TUNNEL_LOG"
+  echo "[tunnel] starting ngrok $NGROK_PROTO --url=$NGROK_URL $PORT. Logs -> $TUNNEL_LOG"
 else
-  echo "[tunnel] starting ngrok http $PORT (ephemeral URL). Logs -> $TUNNEL_LOG"
+  echo "[tunnel] starting ngrok $NGROK_PROTO $PORT (ephemeral URL). Logs -> $TUNNEL_LOG"
 fi
 NGROK_ARGS+=("$PORT" "--log=stdout" "--log-format=logfmt")
 ngrok "${NGROK_ARGS[@]}" >"$TUNNEL_LOG" 2>&1 &
@@ -193,15 +203,7 @@ for ((i=1; i<=60; i++)); do
     ngrok_dead_diagnostics
     exit 1
   fi
-  PUBLIC_URL="$(curl -fsS "$NGROK_API" 2>/dev/null \
-    | python3 -c 'import json,sys
-try:
-    data = json.load(sys.stdin)
-    for t in data.get("tunnels", []):
-        if t.get("proto") == "https":
-            print(t["public_url"]); break
-except Exception:
-    pass' || true)"
+    PUBLIC_URL="$(curl -fsS "$NGROK_API" 2>/dev/null | NGROK_PROTO="$NGROK_PROTO" python3 -c 'import json,sys,os; want=os.environ.get("NGROK_PROTO","http"); want_proto=("https" if want=="http" else want); raw=sys.stdin.read(); data=json.loads(raw) if raw else {}; print(next((t.get("public_url") for t in data.get("tunnels",[]) if t.get("proto")==want_proto), ""))' || true)"
   [[ -n "$PUBLIC_URL" ]] && break
   sleep 1
 done
@@ -212,7 +214,11 @@ if [[ -z "$PUBLIC_URL" ]]; then
   exit 1
 fi
 
-WSS_URL="${PUBLIC_URL/https:/wss:}"
+if [[ "$NGROK_PROTO" == "tcp" ]]; then
+  WSS_URL="${PUBLIC_URL/tcp:/ws:}"
+else
+  WSS_URL="${PUBLIC_URL/https:/wss:}"
+fi
 
 cat <<EOF
 
@@ -220,8 +226,8 @@ cat <<EOF
   RoboArena MolmoAct2 policy server is LIVE
 ==============================================================================
   Local URL:     ws://localhost:$PORT
-  Public HTTPS:  $PUBLIC_URL
-  Public WSS:    $WSS_URL
+  Public URL:    $PUBLIC_URL
+  Public WS URL: $WSS_URL
 
   >> Submit to RoboArena:     $WSS_URL
 
@@ -231,7 +237,18 @@ cat <<EOF
   Press Ctrl+C to stop (server + tunnel will be killed cleanly).
 EOF
 
-if [[ -n "$NGROK_URL" ]]; then
+if [[ "$NGROK_PROTO" == "tcp" && -n "$NGROK_TCP_ADDR" ]]; then
+  cat <<EOF
+  Reserved TCP pinning: ON  (NGROK_TCP_ADDR=$NGROK_TCP_ADDR).
+  This URL is stable across restarts -- safe to submit to RoboArena ONCE.
+EOF
+elif [[ "$NGROK_PROTO" == "tcp" ]]; then
+  cat <<EOF
+  Reserved TCP pinning: OFF.  Each restart allocates a new ephemeral TCP address.
+  Tip: create a reserved TCP address at https://dashboard.ngrok.com/tcp-addresses
+  (requires paid plan) then re-run with NGROK_TCP_ADDR=<host:port> to pin it.
+EOF
+elif [[ -n "$NGROK_URL" ]]; then
   cat <<EOF
   Reserved URL pinning: ON  (NGROK_URL=$NGROK_URL).
   This URL is stable across restarts -- safe to submit to RoboArena ONCE.

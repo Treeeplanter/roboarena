@@ -132,7 +132,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--norm-tag", default="franka_droid")
     parser.add_argument("--action-mode", default="continuous", choices=["continuous", "discrete"])
-    parser.add_argument("--num-steps", type=int, default=15, help="Flow-matching solver steps.")
+    parser.add_argument("--num-steps", type=int, default=10, help="Flow-matching solver steps.")
     parser.add_argument("--no-cuda-graph", action="store_true", help="Disable CUDA graph capture.")
     parser.add_argument("--no-normalize-language", action="store_true")
     parser.add_argument("--num-warmup-calls", type=int, default=2)
